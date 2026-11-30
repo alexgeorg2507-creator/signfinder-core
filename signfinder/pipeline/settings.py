@@ -250,6 +250,12 @@ def load_signer_profile_by_id(storage: Optional[StorageBackend], signer_id: str)
     return _cached(key, _load)
 
 
+def _norm_ws(s: Optional[str]) -> str:
+    """lower() + любые пробельные символы (включая U+00A0) → один пробел, края обрезаны."""
+    import re
+    return re.sub(r"\s+", " ", s or "").strip().lower()
+
+
 def detect_signer_profile(
     storage: Optional[StorageBackend],
     doc_text: str,
@@ -263,12 +269,14 @@ def detect_signer_profile(
     profiles = list_signer_profiles(storage)
     if not profiles:
         return default_id
-    text_low = (doc_text or "").lower()
+    # Пробелы нормализуем с обеих сторон: в PDF между словами часто стоит неразрывный пробел U+00A0
+    # (Word, PyMuPDF), и многословный маркер («Vadim Borisov») иначе молча не находился.
+    text_low = _norm_ws(doc_text)
     best_id, best_score = default_id, 0
     for p in profiles:
         score = 0
         for marker in p.get("match_markers", []):
-            m = (marker or "").strip().lower()
+            m = _norm_ws(marker)
             if m and m in text_low:
                 score += 1
         if score > best_score:
