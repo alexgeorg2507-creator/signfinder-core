@@ -50,6 +50,32 @@ def is_synthetic() -> bool:
     return _synthetic_var.get()
 
 
+# Заглушка LLM (M1/Э5): API включает её на время запроса, если запрос синтетический, явно просит заглушку
+# и сервис её разрешил (SF_ALLOW_MOCK_LLM=1). Тогда вызовы complete()/complete_structured() любого провайдера
+# идут в signfinder.llm.mock_client.MockLLMClient, а в метриках provider="mock".
+_mock_llm_var: contextvars.ContextVar[bool] = contextvars.ContextVar("sf_mock_llm", default=False)
+_mock_instance: list = []
+
+
+def set_mock_llm(value: bool) -> contextvars.Token:
+    return _mock_llm_var.set(bool(value))
+
+
+def reset_mock_llm(token: contextvars.Token) -> None:
+    _mock_llm_var.reset(token)
+
+
+def is_mock_llm() -> bool:
+    return _mock_llm_var.get()
+
+
+def _mock_client():
+    if not _mock_instance:
+        from signfinder.llm.mock_client import MockLLMClient   # ленивый импорт: избегаем цикла llm.base -> telemetry
+        _mock_instance.append(MockLLMClient())
+    return _mock_instance[0]
+
+
 def add_observer(fn: Observer) -> None:
     """Подписаться на события. Повторная подписка той же функции игнорируется."""
     if fn not in _observers:
@@ -94,11 +120,14 @@ def instrument_llm_method(method: Callable) -> Callable:
     def wrapper(self, *args, **kwargs):
         if _depth_var.get():              # вложенный вызов — считает внешний
             return method(self, *args, **kwargs)
+        mock = is_mock_llm()
         depth_token = _depth_var.set(1)
         _usage_var.set(None)
         t0 = time.perf_counter()
         status = "ok"
         try:
+            if mock:   # явная заглушка вместо реального провайдера (только синтетический трафик)
+                return getattr(_mock_client(), method.__name__)(*args, **kwargs)
             return method(self, *args, **kwargs)
         except BaseException:
             status = "error"
@@ -107,7 +136,7 @@ def instrument_llm_method(method: Callable) -> Callable:
             _depth_var.reset(depth_token)
             usage = _usage_var.get() or {}
             try:
-                provider = self.provider_name
+                provider = "mock" if mock else self.provider_name
             except Exception:  # noqa: BLE001
                 provider = "unknown"
             emit(
