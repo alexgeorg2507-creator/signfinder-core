@@ -165,3 +165,80 @@ def test_synthetic_templates_are_isolated_in_matcher(tmp_path, tpl_id, synthetic
         telemetry.reset_synthetic(token)
     assert res.traffic_light == expected
     assert telemetry.is_synthetic() is False
+
+
+# ── Заглушка LLM (M1/Э5) ───────────────────────────────────────────────────────
+
+def _contract_pdf(our="Synt Loadtest Ltd", signer="Sam Synthetic") -> bytes:
+    import fitz
+    d = fitz.open()
+    p = d.new_page()
+    y = 60
+    for line in [
+        "SERVICE AGREEMENT",
+        "This Service Agreement is made between %s (the \"Customer\") and Acme Fictional GmbH (the \"Contractor\")." % our,
+        "1. The Contractor shall provide the services and the Customer shall pay for them.",
+        "SIGNATURES",
+        "Customer: %s" % our,
+        "By: ______________________   %s" % signer,
+        "Contractor: Acme Fictional GmbH",
+        "By: ______________________   Jane Placeholder",
+    ]:
+        p.insert_text((56, y), line, fontsize=11)
+        y += 24
+    return d.tobytes()
+
+
+class _ExplodingLLM(LLMClient):
+    """Реальный провайдер, который в тесте звать нельзя."""
+
+    def complete(self, prompt, max_tokens=1000, model=None, temperature=0.0, reasoning=False):
+        raise AssertionError("the real provider must not be called while the mock is active")
+
+    @property
+    def provider_name(self):
+        return "deepseek"
+
+
+def _sf_with_profile(tmp_path):
+    from signfinder import SignFinder
+    sf = SignFinder(storage_mode="local", storage_path=str(tmp_path), llm=_ExplodingLLM())
+    sf.storage.write_json("signers/default/profile.json", {
+        "id": "default", "display": "synthetic", "match_markers": ["Loadtest"],
+        "company_aliases": [{"language": "en", "value": "Synt Loadtest Ltd, Synt Loadtest"}],
+        "signer_aliases": [{"language": "en", "value": "Sam Synthetic, Synthetic"}],
+    })
+    return sf
+
+
+def test_mock_llm_runs_the_whole_pipeline_without_the_real_provider(tmp_path, monkeypatch, events):
+    monkeypatch.setenv("SF_MOCK_LLM_LATENCY_MS", "0")
+    sf = _sf_with_profile(tmp_path)
+    token = telemetry.set_mock_llm(True)
+    try:
+        res = sf.analyze(_contract_pdf(), language="en")
+    finally:
+        telemetry.reset_mock_llm(token)
+    assert res.anchors, res.error
+    assert res.pipeline_debug["level"] == "llm_pipeline"
+    llm = [f for n, f in events if n == "llm_call"]
+    assert len(llm) >= 2 and {f["provider"] for f in llm} == {"mock"}    # шаги 3 и 4, оба — заглушка
+
+
+def test_mock_says_no_our_side_for_a_foreign_contract(tmp_path, monkeypatch):
+    monkeypatch.setenv("SF_MOCK_LLM_LATENCY_MS", "0")
+    sf = _sf_with_profile(tmp_path)
+    token = telemetry.set_mock_llm(True)
+    try:
+        res = sf.analyze(_contract_pdf(our="Other Company Inc", signer="Pat Other"), language="en")
+    finally:
+        telemetry.reset_mock_llm(token)
+    assert not res.anchors and "Шаг 3" in (res.error or "")
+    assert res.pipeline_debug["level"] == "none"
+
+
+def test_without_the_flag_the_real_provider_is_used(tmp_path):
+    sf = _sf_with_profile(tmp_path)
+    with pytest.raises(AssertionError):                   # заглушка не включена → зовётся «настоящий» провайдер
+        sf.analyze(_contract_pdf(), language="en")
+    assert telemetry.is_mock_llm() is False
