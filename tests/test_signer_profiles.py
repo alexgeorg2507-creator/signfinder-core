@@ -145,3 +145,10 @@ def test_aliases_default_signer_id(storage_with_profiles):
     """Без указания signer_id → default."""
     aliases = get_aliases_for_language(storage_with_profiles, "ru")
     assert "ООО Инлайн технолоджис" in aliases["company"]
+
+
+def test_detect_signer_profile_multiword_marker_survives_nbsp(storage_with_profiles):
+    """Многословный маркер находится, даже если в тексте PDF между словами U+00A0 (M1/Э4)."""
+    text = "Contract between Innowise Sp. z o.o and Vadim Borisov\n"
+    assert detect_signer_profile(storage_with_profiles, text) == "borisov"
+    assert detect_signer_profile(storage_with_profiles, "ООО Инлайн технолоджис, Лебедев") == "default"
