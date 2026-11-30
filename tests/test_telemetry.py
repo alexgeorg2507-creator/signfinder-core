@@ -115,3 +115,53 @@ def test_cascade_level(anchors, path, expected):
 
 def test_cascade_level_without_debug_is_none():
     assert telemetry.cascade_level(SimpleNamespace(anchors=[], pipeline_debug={})) == "none"
+
+
+# ── Синтетические шаблоны не смешиваются с реальными (M1/Э4) ───────────────────
+
+def _fp():
+    return {"header_simhash": "100", "section_titles": ["Section 1", "Annex 1"], "chars_per_page": [1000.0, 500.0],
+            "page_count": 2, "total_chars": 1500.0, "language": "en"}
+
+
+def _doc():
+    import io
+    import fitz
+    d = fitz.open()
+    for _ in range(2):
+        d.new_page().insert_text((50, 50), "Section 1. Annex 1.", fontsize=10)
+    buf = io.BytesIO()
+    d.save(buf)
+    return fitz.open(stream=buf.getvalue(), filetype="pdf")
+
+
+def _storage_with(tmp_path, template_id):
+    from signfinder.storage import LocalFilesystemStorage
+    from signfinder.templates.storage import new_template, save_template
+    st = LocalFilesystemStorage(str(tmp_path))
+    st.write_json("settings/traffic_light.json", {"green_threshold": 0.85, "synonym_match_required": False,
+                                                   "collision_delta": 0.05})
+    tpl = new_template("en", anchors=[], fingerprint=_fp(), synonyms_used={})
+    tpl.template_id = template_id
+    save_template(st, tpl)
+    return st
+
+
+@pytest.mark.parametrize("tpl_id,synthetic,expected", [
+    ("tpl_real_1", False, "green"),       # реальный запрос видит реальный шаблон
+    ("synt_probe_1", False, "yellow"),    # ...но не синтетический
+    ("synt_probe_1", True, "green"),      # синтетический запрос видит синтетический шаблон
+    ("tpl_real_1", True, "yellow"),       # ...но не реальный
+])
+def test_synthetic_templates_are_isolated_in_matcher(tmp_path, tpl_id, synthetic, expected):
+    from signfinder.templates.matcher import find_matching_templates
+    st = _storage_with(tmp_path, tpl_id)
+    token = telemetry.set_synthetic(synthetic)
+    try:
+        doc = _doc()
+        res = find_matching_templates(doc, "en", st, fingerprint=_fp())
+        doc.close()
+    finally:
+        telemetry.reset_synthetic(token)
+    assert res.traffic_light == expected
+    assert telemetry.is_synthetic() is False

@@ -48,6 +48,13 @@ def find_matching_templates(
         sys.stderr.write(f"[template_matcher] list_templates: {e}\n")
         return _no_match_result("Не удалось загрузить реестр шаблонов.")
 
+    # M1/Э4: синтетические шаблоны (id с префиксом synt_) не участвуют в общем matcher,
+    # а синтетический трафик матчится только с ними — probe детерминирован, реальные данные не смешиваются.
+    from signfinder import telemetry
+    want_synthetic = telemetry.is_synthetic()
+    templates = [t for t in templates
+                 if str(t.template_id).startswith(telemetry.SYNTHETIC_PREFIX) == want_synthetic]
+
     if not templates:
         return _no_match_result("В реестре нет шаблонов для языка: " + language)
 

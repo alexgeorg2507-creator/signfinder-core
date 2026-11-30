@@ -482,7 +482,7 @@ from signfinder.templates import (
 )
 from signfinder.traffic_light import classify
 
-__version__ = "1.21.1"
+__version__ = "1.21.2"
 
 
 # ── AnalysisResult ────────────────────────────────────────────────────────────
