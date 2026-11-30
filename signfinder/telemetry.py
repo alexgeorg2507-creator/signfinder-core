@@ -31,6 +31,24 @@ _usage_var: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar("sf_
 # защита от двойного счёта: complete_structured() → self.complete()
 _depth_var: contextvars.ContextVar[int] = contextvars.ContextVar("sf_llm_depth", default=0)
 
+# Синтетический трафик (probe, нагрузка; M1/Э4): API выставляет по заголовку X-SF-Source.
+# Шаблоны с префиксом SYNTHETIC_PREFIX видны только синтетическим запросам, и наоборот —
+# реальный matcher их не видит (templates/matcher.py).
+SYNTHETIC_PREFIX = "synt_"
+_synthetic_var: contextvars.ContextVar[bool] = contextvars.ContextVar("sf_synthetic", default=False)
+
+
+def set_synthetic(value: bool) -> contextvars.Token:
+    return _synthetic_var.set(bool(value))
+
+
+def reset_synthetic(token: contextvars.Token) -> None:
+    _synthetic_var.reset(token)
+
+
+def is_synthetic() -> bool:
+    return _synthetic_var.get()
+
 
 def add_observer(fn: Observer) -> None:
     """Подписаться на события. Повторная подписка той же функции игнорируется."""
