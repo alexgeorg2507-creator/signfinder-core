@@ -15,6 +15,20 @@ class LLMClient(ABC):
       complete_structured() — новый, возвращает dict по JSON-схеме
     """
 
+    def __init_subclass__(cls, **kwargs):
+        """Наблюдаемость (M1/Э2): каждый провайдер получает метрики вызова автоматически.
+
+        Переопределённые complete()/complete_structured() оборачиваются в
+        signfinder.telemetry.instrument_llm_method — время, статус, токены.
+        Вложенный вызов (complete_structured → complete) считается один раз.
+        """
+        super().__init_subclass__(**kwargs)
+        from signfinder.telemetry import instrument_llm_method
+        for name in ("complete", "complete_structured"):
+            fn = cls.__dict__.get(name)
+            if fn is not None and callable(fn) and not getattr(fn, "__isabstractmethod__", False):
+                setattr(cls, name, instrument_llm_method(fn))
+
     @abstractmethod
     def complete(
         self,

@@ -482,7 +482,7 @@ from signfinder.templates import (
 )
 from signfinder.traffic_light import classify
 
-__version__ = "1.21.0"
+__version__ = "1.21.1"
 
 
 # ── AnalysisResult ────────────────────────────────────────────────────────────
@@ -561,6 +561,38 @@ class SignFinder:
         language: Optional[str] = None,
         filename: str = "document.pdf",
         with_review: bool = False,     # ← НОВОЕ: pre-flight ревью опционально
+    ) -> "AnalysisResult":
+        """Анализ документа. Тонкая обёртка над _analyze_impl: сообщает событие
+        `analyze` подписчикам signfinder.telemetry (метрики M1/Э2) и кладёт
+        pipeline_debug["level"] — какой уровень каскада дал результат."""
+        import time
+        from signfinder import telemetry
+
+        t0 = time.perf_counter()
+        result = self._analyze_impl(
+            pdf_bytes, language=language, filename=filename, with_review=with_review,
+        )
+        level = telemetry.cascade_level(result)
+        try:
+            result.pipeline_debug["level"] = level
+        except Exception:  # noqa: BLE001
+            pass
+        telemetry.emit(
+            "analyze",
+            traffic_light=result.traffic_light,
+            anchors=len(result.anchors or []),
+            level=level,
+            duration_s=time.perf_counter() - t0,
+            error=bool(result.error),
+        )
+        return result
+
+    def _analyze_impl(
+        self,
+        pdf_bytes: bytes,
+        language: Optional[str] = None,
+        filename: str = "document.pdf",
+        with_review: bool = False,
     ) -> "AnalysisResult":
         import fitz
         import time
