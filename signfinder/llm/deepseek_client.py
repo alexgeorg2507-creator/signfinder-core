@@ -14,6 +14,23 @@ BASE_URL = "https://api.deepseek.com"
 DEFAULT_MODEL = "deepseek-v4-flash"
 
 
+def _note_deepseek_usage(resp, model: str) -> None:
+    """Сообщить расход токенов в signfinder.telemetry (для расчётной стоимости). Никогда не бросает."""
+    try:
+        from signfinder.telemetry import note_usage
+        usage = getattr(resp, "usage", None)
+        if usage is None:
+            return
+        note_usage(
+            input_tokens=getattr(usage, "prompt_tokens", None),
+            output_tokens=getattr(usage, "completion_tokens", None),
+            cached_tokens=getattr(usage, "prompt_cache_hit_tokens", None),
+            model=model,
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
+
 class DeepSeekClient(LLMClient):
 
     def __init__(self, model: str = DEFAULT_MODEL):
@@ -56,6 +73,7 @@ class DeepSeekClient(LLMClient):
         except Exception as e:
             logger.error("DeepSeek API call failed: %s", e)
             raise LLMError(str(e)) from e
+        _note_deepseek_usage(resp, model or self.model)
         choice = resp.choices[0]
         content = (choice.message.content or "").strip()
         if not content:
@@ -98,6 +116,7 @@ class DeepSeekClient(LLMClient):
             )
         except Exception as e:
             raise LLMError(str(e)) from e
+        _note_deepseek_usage(resp, self.model)
         text = (resp.choices[0].message.content or "").strip()
         return _parse_json_response(text, "deepseek")
 
